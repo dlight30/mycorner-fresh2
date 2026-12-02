@@ -1,0 +1,37 @@
+// Payment-method payload tests for hosted checkout. fetch is a stand-in for api.flutterwave.com, so this proves WHAT WE SEND, not what Flutterwave then shows
+// (that depends on the merchant account and dashboard setting). Imports only modules with no Supabase/Next dependency. Run: npx tsx tests/flutterwave-options.test.ts
+import assert from "node:assert/strict";
+let pass = 0; const t = (name: string, fn: () => void | Promise<void>) => Promise.resolve().then(fn).then(() => { pass++; }, (e) => { console.log("FAIL", name, "\n ", e?.message ?? e); process.exitCode = 1; });
+const SECRET = "FLWSECK_TEST-supersecretvalue123-X";
+const ENV = ["FLW_SECRET_KEY", "FLW_PUBLIC_KEY", "FLW_LIVE_PAYMENTS_APPROVED", "FLW_BANK_TRANSFER_SPLIT_CONFIRMED", "FLW_ALL_METHODS_SPLIT_CONFIRMED", "FLW_PAYMENT_OPTIONS", "FLW_DEBUG_PAYLOAD"];
+const env = (o: Record<string, string> = {}) => { for (const k of ENV) delete process.env[k]; Object.assign(process.env, { FLW_SECRET_KEY: SECRET }, o); };
+let sent: { url: string; headers: any; body: any }[] = []; let reply: () => { status?: number; json: any } = () => ({ json: { status: "success", message: "Hosted Link", data: { link: "https://checkout-v2.dev-flutterwave.com/v3/hosted/pay/flwlnk-01abcdefghijklmnop" } } });
+globalThis.fetch = (async (url: any, init: any = {}) => { sent.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) }); const r = reply(); return new Response(JSON.stringify(r.json), { status: r.status ?? 200 }); }) as any;
+const base = { txRef: "MCO-1", amountKobo: 500000, email: "buyer@example.com", name: "Ada Buyer", phone: "08012345678", redirectUrl: "https://x/o", meta: { order_ref: "MC-1" }, title: "Shop" };
+const ALL = "card, ussd, banktransfer, account, internetbanking, nqr, enaira, opay";
+
+(async () => {
+  const co = await import("../src/lib/flutterwave/checkout"); const caps = await import("../src/lib/flutterwave/capabilities");
+  const go = async (o: Partial<Parameters<typeof co.initCheckout>[0]> = {}) => { sent = []; const r = await co.initCheckout({ ...base, options: null, ...o } as any); return { r, b: sent[0].body }; };
+
+  await t("sanitizer: accepts exactly the eight documented NGN methods, in the documented comma+space format", () => assert.equal(co.sanitizePaymentOptions("card,ussd,banktransfer,account,internetbanking,nqr,enaira,opay"), ALL));
+  await t("sanitizer: drops unknown / other-currency names, dedupes, trims, lowercases", () => { assert.equal(co.sanitizePaymentOptions(" CARD , mpesa, card, bogus ,USSD"), "card, ussd"); assert.equal(co.sanitizePaymentOptions("mpesa, mobilemoneyghana"), null); assert.equal(co.sanitizePaymentOptions(""), null); assert.equal(co.sanitizePaymentOptions(undefined), null); });
+  await t("default (no override): test-mode order sends NO payment_options; currency NGN; 500000 kobo = 5000 naira; POST /v3/payments", async () => { env(); const { b } = await go({ options: caps.capabilities(true).checkoutOptions }); assert.equal("payment_options" in b, false); assert.equal(b.currency, "NGN"); assert.equal(b.amount, 5000); assert.equal(sent[0].url, "https://api.flutterwave.com/v3/payments"); });
+  await t("override: FLW_PAYMENT_OPTIONS is sent verbatim-sanitised when the caller sent no restriction", async () => { env({ FLW_PAYMENT_OPTIONS: ALL }); const { b } = await go({ options: caps.capabilities(true).checkoutOptions }); assert.equal(b.payment_options, ALL); assert.equal(b.currency, "NGN"); });
+  await t("override never widens a restriction: live card-only (split not confirmed) stays \"card\"", async () => { env({ FLW_SECRET_KEY: "FLWSECK-live-X", FLW_LIVE_PAYMENTS_APPROVED: "true", FLW_PAYMENT_OPTIONS: ALL }); const { b } = await go({ options: caps.capabilities(true).checkoutOptions }); assert.equal(b.payment_options, "card"); });
+  await t("override never widens \"card, banktransfer\"", async () => { env({ FLW_SECRET_KEY: "FLWSECK-live-X", FLW_LIVE_PAYMENTS_APPROVED: "true", FLW_BANK_TRANSFER_SPLIT_CONFIRMED: "true", FLW_PAYMENT_OPTIONS: ALL }); const { b } = await go({ options: caps.capabilities(true).checkoutOptions }); assert.equal(b.payment_options, "card, banktransfer"); });
+  await t("override is ignored when a payment plan is attached (plans are card-only); billing payload unchanged", async () => { env({ FLW_PAYMENT_OPTIONS: ALL }); const { b } = await go({ options: "card", paymentPlan: 4321 }); assert.equal(b.payment_options, "card"); assert.equal(b.payment_plan, 4321); });
+  await t("override is ignored for a plan even when options is null (nothing may widen a recurring checkout)", async () => { env({ FLW_PAYMENT_OPTIONS: ALL }); const { b } = await go({ options: null, paymentPlan: 4321 }); assert.equal("payment_options" in b, false); });
+  await t("override with only invalid names behaves as unset (field omitted, not sent empty)", async () => { env({ FLW_PAYMENT_OPTIONS: "mpesa, nonsense" }); const { b } = await go(); assert.equal("payment_options" in b, false); });
+  await t("split payload is untouched by the override", async () => { env({ FLW_PAYMENT_OPTIONS: ALL }); const sub = [{ id: "RS_X", transaction_charge_type: "flat" as const, transaction_charge: 150 }]; const { b } = await go({ subaccounts: sub }); assert.deepEqual(b.subaccounts, sub); });
+  await t("authorization header is sent to Flutterwave but the secret is in no logged line, with debug ON, for success and failure", async () => {
+    env({ FLW_DEBUG_PAYLOAD: "true", FLW_PAYMENT_OPTIONS: ALL }); const lines: string[] = []; const orig = console.log; console.log = (...a: any[]) => { lines.push(a.map(String).join(" ")); };
+    try { await go(); reply = () => ({ status: 400, json: { status: "error", message: "bad request", data: null } }); await go(); } finally { console.log = orig; reply = () => ({ json: { status: "success", message: "Hosted Link", data: { link: "https://checkout-v2.dev-flutterwave.com/v3/hosted/pay/flwlnk-01abcdefghijklmnop" } } }); }
+    assert.equal(sent[0].headers.Authorization, `Bearer ${SECRET}`); const all = lines.join("\n");
+    assert.ok(all.includes("[flutterwave/checkout]")); assert.ok(!all.includes(SECRET) && !all.includes("supersecretvalue") && !/Bearer/i.test(all) && !/authorization/i.test(all));
+    assert.ok(!all.includes("buyer@example.com") && !all.includes("Ada Buyer") && !all.includes("08012345678"), "no PII"); assert.ok(all.includes("b***@example.com"));
+    assert.ok(all.includes("checkout-v2.dev-flutterwave.com") && !all.includes("flwlnk-01abcdefghijklmnop"), "host shown, link id truncated"); assert.ok(all.includes(`"payment_options":"${ALL}"`) && all.includes('"currency":"NGN"')); });
+  await t("debug logging is silent by default", async () => { env(); const lines: string[] = []; const orig = console.log; console.log = (...a: any[]) => { lines.push(String(a[0])); }; try { await go(); } finally { console.log = orig; } assert.equal(lines.length, 0); });
+  await t("failure surfaces Flutterwave's message and http status, ok=false", async () => { env(); reply = () => ({ status: 400, json: { status: "error", message: "Invalid payment_options", data: null } }); try { const { r } = await go(); assert.equal(r.ok, false); assert.equal(r.http, 400); assert.equal(r.message, "Invalid payment_options"); } finally { reply = () => ({ json: { status: "success", message: "Hosted Link", data: { link: "https://checkout-v2.dev-flutterwave.com/v3/hosted/pay/flwlnk-01abcdefghijklmnop" } } }); } });
+  console.log(`${pass} passed${process.exitCode ? " (with failures)" : ""}`);
+})();
