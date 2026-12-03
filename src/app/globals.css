@@ -155,3 +155,22 @@ html:has([data-tpl]) { scroll-behavior: smooth; }
   .hq .hq-frame, .hq .hq-tile, .hq .hq-arrow, .hq .btn, .hq .btn-ghost { transition: none; }
   .hq a:hover > .hq-frame, .hq a:hover .hq-tile, .hq .btn:hover:not(:disabled) { transform: none; }
 }
+
+/* ===== Homepage (scoped under .home; the public template styles above are untouched) ===== */
+.home .display { font-family: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; font-weight: 500; letter-spacing: -0.022em; line-height: 1.04; }
+/* Soft depth behind the hero and the closing panel. */
+.home-glow { position: absolute; inset: 0; z-index: 0; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent); mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  background: radial-gradient(40% 55% at 78% 30%, rgba(139,140,240,.22), transparent 70%), radial-gradient(35% 50% at 92% 75%, rgba(240,163,94,.20), transparent 70%), radial-gradient(40% 50% at 15% 20%, rgba(61,90,128,.14), transparent 70%); }
+.dark .home-glow { background: radial-gradient(40% 55% at 78% 30%, rgba(139,140,240,.22), transparent 70%), radial-gradient(35% 50% at 92% 75%, rgba(240,163,94,.14), transparent 70%), radial-gradient(40% 50% at 15% 20%, rgba(125,166,218,.16), transparent 70%); }
+/* Previews are pictures of pages: always fully visible, never mid-animation, never moving on their own. */
+[data-home-preview] [data-reveal], [data-home-preview] [data-reveal][data-rv="0"] { opacity: 1 !important; transform: none !important; transition: none !important; }
+[data-home-preview] [data-reveal="mask"]::after { display: none; }
+[data-home-preview] *, [data-home-preview] *::before, [data-home-preview] *::after { animation: none !important; }
+.home-rail { scroll-padding-inline: 1.25rem; overscroll-behavior-x: contain; }
+.home-rail:focus-visible { outline: 2px solid rgb(var(--c-steel)); outline-offset: 4px; border-radius: 12px; }
+@keyframes home-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -9px; } }
+.home-float { animation: home-float 9s ease-in-out infinite; animation-delay: var(--fd, 0s); will-change: translate; }
+/* Scroll reveal: browsers that support scroll-driven animations get a gentle rise; everyone else simply sees the content. */
+@keyframes home-rise { from { opacity: 0; translate: 0 22px; } to { opacity: 1; translate: 0 0; } }
+@supports (animation-timeline: view()) { .home-reveal { animation: home-rise linear both; animation-timeline: view(); animation-range: entry 0% entry 45%; } }
+@media (prefers-reduced-motion: reduce) { .home-float, .home-reveal { animation: none !important; } }
