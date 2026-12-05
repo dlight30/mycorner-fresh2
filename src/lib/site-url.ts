@@ -8,7 +8,7 @@
  *
  * Next only inlines a NEXT_PUBLIC_ variable when it is written out literally (`process.env.NEXT_PUBLIC_SITE_URL`), which is why it is read in exactly one place below.
  */
-export const DEFAULT_SITE_URL = "https://mycorner.sbs";
+export const DEFAULT_SITE_URL = "https://www.mycorner.sbs";
 const DEV_SITE_URL = "http://localhost:3000";
 
 export class SiteUrlError extends Error { constructor(message: string) { super(message); this.name = "SiteUrlError"; } }
