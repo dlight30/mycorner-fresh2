@@ -165,3 +165,16 @@ export const flwResolveAccount = (accountNumber: string, bankCode: string) => ca
  */
 export const flwCreateSubaccount = (b: { bankCode: string; accountNumber: string; businessName: string; businessMobile: string }) =>
   call("/subaccounts", { method: "POST", body: JSON.stringify({ account_bank: b.bankCode, account_number: b.accountNumber, business_name: b.businessName, business_mobile: b.businessMobile, country: "NG", split_type: "flat", split_value: 0 }) });
+
+/**
+ * Finds an existing collection subaccount for a bank account (GET /v3/subaccounts?account_bank=&account_number=).
+ * Used only to recover when Flutterwave answers "a subaccount with the account number and bank already exists" to a create call.
+ * Returns the RS_… id, or "" when none matches exactly.
+ */
+export async function flwFindSubaccount(accountNumber: string, bankCode: string): Promise<string> {
+  const r = await call(`/subaccounts?account_bank=${encodeURIComponent(bankCode)}&account_number=${encodeURIComponent(accountNumber)}`);
+  const list = (r.json as { data?: unknown }).data;
+  if (!r.ok || !Array.isArray(list)) return "";
+  const hit = (list as { account_number?: unknown; account_bank?: unknown; subaccount_id?: unknown }[]).find((d) => String(d?.account_number) === accountNumber && String(d?.account_bank) === bankCode && /^RS_[A-Za-z0-9]+$/.test(String(d?.subaccount_id ?? "")));
+  return hit ? String(hit.subaccount_id) : "";
+}

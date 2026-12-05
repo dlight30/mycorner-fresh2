@@ -1,12 +1,21 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { adminClient } from "@/lib/supabase/admin";
-import { flwBanks, flwCreateSubaccount, flwMode, flwResolveAccount } from "@/lib/flutterwave";
+import { flwBanks, flwCreateSubaccount, flwFindSubaccount, flwLog, flwMode, flwResolveAccount } from "@/lib/flutterwave";
 import { can } from "@/lib/plans";
 import { getEntitlements } from "@/lib/plans-server";
 import { hasExperience } from "@/lib/profile";
 
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
+/** Server-log helpers. Never log keys, account numbers, names or phone numbers: digit runs in Flutterwave messages are masked before they are written. */
+const redact = (v: unknown) => String(v ?? "").replace(/\d{6,}/g, "[n]").slice(0, 200);
+const flwFail = (stage: string, userId: string, bankCode: string, r: { http: number; json: unknown; netError?: string }) => {
+  const j = (r.json ?? {}) as { status?: unknown; message?: unknown };
+  flwLog("error", "payout_failed", { stage, userId, bankCode, http: r.http, flwStatus: redact(j.status), flwMessage: redact(j.message), netError: r.netError ? redact(r.netError) : undefined });
+};
+const pgFail = (stage: string, userId: string, e: { code?: string; message?: string }) => flwLog("error", "payout_failed", { stage, userId, pgCode: e.code, pgMessage: redact(e.message) });
+/** Flutterwave unreachable or erroring (not a problem with what the owner typed). */
+const flwDown = (r: { http: number }) => r.http === 0 || r.http >= 500;
 let banks: { at: number; list: { name: string; code: string }[] } | null = null;
 const bankList = async () => { if (!banks || Date.now() - banks.at > 36e5 || !banks.list.length) banks = { at: Date.now(), list: await flwBanks() }; return banks.list; };
 // Best-effort brake on account lookups (per server instance): stops a signed-in user using this as an account-name lookup tool.
@@ -45,7 +54,11 @@ export async function POST(req: Request) {
 
   const r = await flwResolveAccount(number, bankCode);
   const name = String((r.json as { data?: { account_name?: unknown } })?.data?.account_name ?? "").trim();
-  if (!r.ok || !name) return err("We could not verify that account. Check the bank and number and try again.", 422);
+  if (!r.ok || !name) {
+    flwFail("resolve_account", o.user.id, bankCode, r);
+    if (flwDown(r)) return err("We could not reach the bank verification service. Please try again in a few minutes.", 503);
+    return err("We could not verify that account. Check the bank and number and try again.", 422);
+  }
   if (action === "resolve") return NextResponse.json({ account_name: name });
 
   // The browser never decides the account name: the owner must confirm the one the bank returned just now.
@@ -58,12 +71,35 @@ export async function POST(req: Request) {
   // A changed account gets a fresh subaccount; the old one simply stops being used.
   const admin = adminClient();
   const s = await flwCreateSubaccount({ businessName: o.biz.name, bankCode, accountNumber: number, businessMobile: mobile });
-  const code = String((s.json as { data?: { subaccount_id?: unknown } })?.data?.subaccount_id ?? "");
-  if (!s.ok || !/^RS_[A-Za-z0-9]+$/.test(code)) return err("Flutterwave could not save that payout account. Please try again.", 502);
+  let code = String((s.json as { data?: { subaccount_id?: unknown } })?.data?.subaccount_id ?? "");
+  if (!s.ok || !/^RS_[A-Za-z0-9]+$/.test(code)) {
+    // Flutterwave refuses a second subaccount for the same bank account ("...already exists"). That happens when an earlier save created it but the
+    // database write failed, or when an owner switches back to an account used before. The existing subaccount is the right one to reuse.
+    code = "";
+    if (/already exists/i.test(String((s.json as { message?: unknown })?.message ?? ""))) {
+      code = await flwFindSubaccount(number, bankCode);
+      if (!code) flwFail("find_existing_subaccount", o.user.id, bankCode, s);
+    } else flwFail(s.ok ? "create_subaccount_response" : "create_subaccount", o.user.id, bankCode, s);
+    if (!code) {
+      if (flwDown(s)) return err("We could not reach Flutterwave. Please try again in a few minutes.", 503);
+      if (s.http === 401 || s.http === 403) return err("Payout setup is not available right now. Please contact My Corner support.", 502);
+      return err("Flutterwave could not save that payout account. Please try again.", 502);
+    }
+  }
+
+  // One bank account, one business: the subaccount id is unique in our database, so refuse clearly (instead of a database error) when another business already uses it.
+  const used = await admin.from("business_payout_accounts").select("user_id").eq("flutterwave_subaccount_id", code).neq("user_id", o.user.id).limit(1);
+  if (used.error) pgFail("check_subaccount_in_use", o.user.id, used.error);
+  if (used.data?.length) return err("That bank account is already linked to another My Corner business. Use a different account or contact support.", 409);
 
   const row = { user_id: o.user.id, bank_code: bankCode, bank_name: bank.name, account_name: name, account_last4: number.slice(-4), flutterwave_subaccount_id: code };
   const a = await admin.from("business_payout_accounts").upsert(row, { onConflict: "user_id" });
   const c = await admin.from("business_delivery_settings").upsert({ user_id: o.user.id, flutterwave_subaccount_id: code }, { onConflict: "user_id" });
-  if (a.error || c.error) return err("The payout account was verified but could not be saved. Please try again.", 500);
+  if (a.error || c.error) {
+    if (a.error) pgFail("save_payout_account", o.user.id, a.error);
+    if (c.error) pgFail("save_delivery_settings", o.user.id, c.error);
+    if (a.error?.code === "23505") return err("That bank account is already linked to another My Corner business. Use a different account or contact support.", 409);
+    return err("The payout account was verified but could not be saved. Please try again.", 500);
+  }
   return NextResponse.json({ ok: true, account: { bank_name: bank.name, account_name: name, account_last4: row.account_last4 } });
 }
