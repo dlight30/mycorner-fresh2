@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import BillingActions from "@/components/BillingActions";
+import PurchaseTracker from "@/components/PurchaseTracker";
 import PlanGrid from "@/components/PlanGrid";
 import { settleSubscriptionByReference } from "@/lib/billing";
 import { getBizUsage } from "@/lib/business-server";
@@ -32,10 +33,14 @@ export default async function Page({ searchParams }: { searchParams: { result?: 
   const plans = allPlans.filter((p) => p.kind === kind);
   const subPlan = (plans as Plan[]).find((p) => p.id === ent?.sub_plan_id); const status = ent?.status ?? "free";
   const price = subPlan && ent?.billing_interval ? (ent.billing_interval === "monthly" ? subPlan.price_monthly_kobo : subPlan.price_annual_kobo) : null;
+  /* Analytics: a subscription payment that our own verified settlement has already marked successful in the last 6 hours (never taken from the URL). Renewals (no MCSUB- reference) are not browser purchases. */
+  const bought = (pays ?? []).find((x) => x.status === "success" && String(x.reference).startsWith("MCSUB-") && x.paid_at && Date.now() - new Date(x.paid_at).getTime() < 6 * 3600e3);
+  const boughtPlan = bought ? (allPlans as Plan[]).find((x) => x.id === bought.plan_id) : undefined;
   const shown = searchParams.result; const note = shown ? NOTE[shown] ?? [false, "We could not confirm that payment."] : null;
   return (
     <div className="space-y-10"><header className="hq-rise"><p className="eyebrow">Settings</p><h1 className="display mt-3 text-[clamp(2.25rem,6vw,4rem)]">Billing</h1></header>
       {both ? <div className="inline-flex rounded-full border border-white/80 bg-white/60 p-1" role="group" aria-label="Plan for">{(["portfolio", "business"] as const).map((k) => <Link key={k} href={`/hq/billing?kind=${k}`} aria-current={k === kind ? "page" : undefined} className={`rounded-full px-5 py-2 text-sm font-medium ${k === kind ? "bg-ink text-white" : "text-mist"}`}>{KIND_LABEL[k]}</Link>)}</div> : <p className="text-sm text-mist">Your {KIND_LABEL[kind]} plan. Want both? Add the other side of your account from the dashboard switch.</p>}
+      {bought && boughtPlan && <PurchaseTracker p={{ transactionId: String(bought.reference), value: Number(bought.amount_kobo) / 100, currency: bought.currency || "NGN", planId: bought.plan_id, planName: boughtPlan.name, kind: boughtPlan.kind, interval: bought.billing_interval }} />}
       {note && <p role={note[0] ? "status" : "alert"} className={`rounded-2xl px-4 py-3 text-sm ${note[0] ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-800"}`}>{note[1]}</p>}
       {flwMode() === "test" && <p className="rounded-2xl bg-steel/10 px-4 py-3 text-sm">Flutterwave is in <b>test mode</b>. Payments here use test cards only and no real money moves.</p>}
       <section className="hq-rise grid gap-8 border-t border-ink/10 pt-8 xl:grid-cols-12 xl:gap-12" style={{ ["--d" as string]: "80ms" }}>

@@ -1,11 +1,12 @@
 import type { MetadataRoute } from "next";
 import { createClient } from "@supabase/supabase-js";
 import { absoluteUrl } from "@/lib/site-url";
-/** Served at /sitemap.xml: the main pages plus every published portfolio and business page, all on the canonical https://mycorner.sbs origin.
+import { LANDING_PAGES, landingPath } from "@/lib/landing-pages";
+/** Served at /sitemap.xml: the main pages, the marketing landing pages, plus every published portfolio and business page, all on the canonical https://mycorner.sbs origin.
  *  Published pages are read from the same public views the live pages use (anonymous access, nothing private). If that lookup fails the main pages are still listed and the failure is logged. */
 export const revalidate = 3600;
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const entries: MetadataRoute.Sitemap = [{ url: absoluteUrl("/"), changeFrequency: "weekly", priority: 1 }, { url: absoluteUrl("/pricing"), changeFrequency: "monthly", priority: 0.6 }];
+  const entries: MetadataRoute.Sitemap = [{ url: absoluteUrl("/"), changeFrequency: "weekly", priority: 1 }, { url: absoluteUrl("/pricing"), changeFrequency: "monthly", priority: 0.6 }, ...LANDING_PAGES.map((p) => ({ url: absoluteUrl(landingPath(p.slug)), changeFrequency: "monthly" as const, priority: 0.8 }))];
   try {
     const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, { auth: { persistSession: false } });
     const seen = new Set<string>();

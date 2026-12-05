@@ -2,6 +2,9 @@ import Link from "next/link";
 import ThemeToggle from "@/components/ThemeToggle";
 import Logo from "@/components/Logo";
 import { requireAdmin } from "@/lib/plans-server";
+import type { Metadata } from "next";
+import { NOINDEX } from "@/lib/seo";
+export const metadata: Metadata = { title: "Admin", robots: NOINDEX };
 export const dynamic = "force-dynamic";
 export default async function Layout({ children }: { children: React.ReactNode }) {
   await requireAdmin(); // server-side role check; non-admins get a 404

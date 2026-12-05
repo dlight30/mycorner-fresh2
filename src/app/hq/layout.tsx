@@ -6,6 +6,10 @@ import SignOutButton from "@/components/SignOutButton";
 import ExperienceSwitch from "@/components/ExperienceSwitch";
 import { loadAccount } from "@/lib/account-server";
 import { hasExperience } from "@/lib/profile";
+import type { Metadata } from "next";
+import { NOINDEX } from "@/lib/seo";
+/** Every dashboard page: never indexed. Child pages that set only a title keep this robots value. */
+export const metadata: Metadata = { title: "Corner HQ", robots: NOINDEX };
 export const dynamic = "force-dynamic";
 export default async function HQLayout({ children }: { children: React.ReactNode }) {
   const { user, profile: p } = await loadAccount();

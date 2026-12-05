@@ -4,6 +4,7 @@ import type { EmailOtpType } from "@supabase/supabase-js";
 import { requestOrigin } from "@/lib/origin";
 import { safeNext } from "@/lib/redirect";
 import { createClient } from "@/lib/supabase/server";
+import { AUTH_EVENT_COOKIE } from "@/lib/analytics";
 
 /** Where Google sign-in and email-confirmation links land. Turns the link's code into a session, then sends the person on:
  *  new people to onboarding, people who already have a profile to their dashboard (or the page they were heading to).
@@ -29,6 +30,13 @@ export async function GET(req: Request) {
   const { data: { user } } = await sb.auth.getUser();
   if (!user) return go("/login");
   const { data: profile } = await sb.from("profiles").select("id").eq("user_id", user.id).maybeSingle();
-  return go(profile ? (next ?? "/hq") : "/onboarding");
+  const res = go(profile ? (next ?? "/hq") : "/onboarding");
+  /* Analytics only: after a real Google sign-in, leave a 2-minute marker ("sign_up.google" for an account created in this sign-in, otherwise "login.google") that the browser reports once.
+   * It holds no personal data and changes nothing about who is signed in or where they go. */
+  if (user.app_metadata?.provider === "google") {
+    const fresh = !!user.last_sign_in_at && Math.abs(new Date(user.last_sign_in_at).getTime() - new Date(user.created_at).getTime()) < 60_000;
+    res.cookies.set(AUTH_EVENT_COOKIE, fresh ? "sign_up.google" : "login.google", { path: "/", maxAge: 120, sameSite: "lax", secure: origin.startsWith("https:") });
+  }
+  return res;
 }
 function decode(v: string | undefined) { try { return v ? decodeURIComponent(v) : null; } catch { return null; } }

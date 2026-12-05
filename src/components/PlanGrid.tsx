@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { naira, planBullets, planSaving, promoSaved, type Plan, type Promo } from "@/lib/plans";
+import { trackThen } from "@/lib/analytics";
 type Current = { planId: string | null; interval: string | null; status: string };
 export default function PlanGrid({ plans, mode, loggedIn, current, ready, promos = [] }: { plans: Plan[]; mode: "public" | "billing"; loggedIn?: boolean; current?: Current; ready?: boolean; promos?: Promo[] }) {
   const [interval, setInterval] = useState<"monthly" | "annual">("monthly"); const [busy, setBusy] = useState(""); const [err, setErr] = useState("");
@@ -9,7 +10,12 @@ export default function PlanGrid({ plans, mode, loggedIn, current, ready, promos
   async function choose(p: Plan) {
     setBusy(p.id); setErr("");
     const j = await fetch("/api/billing/checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan_id: p.id, interval }) }).then((r) => r.json()).catch(() => ({}));
-    if (j.url) window.location.href = j.url; else { setErr(j.error ?? "Could not start the payment."); setBusy(""); }
+    if (j.url) {
+      /* The server has recorded the expected payment and Flutterwave has given us a checkout link: the person is beginning checkout. This is NOT a purchase. */
+      const regular = interval === "monthly" ? p.price_monthly_kobo : p.price_annual_kobo; const promo = promos.find((x) => x.plan_id === p.id && x.billing_interval === interval); const kobo = promo ? promo.promo_price_kobo : regular;
+      const url: string = j.url;
+      trackThen("begin_checkout", { account_type: p.kind, plan_id: p.id, plan_name: p.name, billing_interval: interval, ecommerce: { currency: "NGN", value: (kobo ?? 0) / 100, items: [{ item_id: p.id, item_name: p.name, item_category: p.kind, item_variant: interval, price: (kobo ?? 0) / 100, quantity: 1 }] } }, () => { window.location.href = url; });
+    } else { setErr(j.error ?? "Could not start the payment."); setBusy(""); }
   }
   return (
     <div className="space-y-4">

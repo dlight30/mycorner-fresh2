@@ -10,13 +10,21 @@ import { BIZ_TEMPLATES, type BizTemplate } from "@/lib/business";
 import { TEMPLATES, type Template } from "@/lib/portfolio";
 import { BRAND_STYLES } from "@/lib/brand";
 import { shortHost } from "@/components/home/PreviewFrame";
+import { LANDING_PAGES, landingPath } from "@/lib/landing-pages";
+import { jsonLd, pageMeta } from "@/lib/seo";
+import { absoluteUrl } from "@/lib/site-url";
 
 /** Public marketing page: nothing here depends on who is signed in, so it is built once and refreshed every 5 minutes instead of rendering on every visit. */
 export const revalidate = 300;
 
-const HOME = { title: "My Corner", description: "Create a professional portfolio or online business page. Showcase your work, display products, receive orders and share everything through one link." };
-/* Relative paths resolve against metadataBase (NEXT_PUBLIC_SITE_URL), so the canonical here is https://mycorner.sbs/. */
-export const metadata: Metadata = { description: HOME.description, alternates: { canonical: "/" }, openGraph: { ...HOME, url: "/", siteName: "My Corner", type: "website" }, twitter: { card: "summary", ...HOME } };
+const HOME = { title: "My Corner: Create a Portfolio or Online Business Page", description: "Create a professional portfolio or online business page. Showcase your work, display products, receive orders and share everything through one link." };
+/* Canonical, Open Graph and Twitter tags come from pageMeta; the relative path resolves against metadataBase (NEXT_PUBLIC_SITE_URL), so the canonical here is https://mycorner.sbs/. */
+export const metadata: Metadata = pageMeta({ title: HOME.title, description: HOME.description, path: "/" });
+/** Structured data: only facts that are true and visible on the site (name, address, logo). No ratings, reviews, prices or contact details are invented. */
+const HOME_LD = { "@context": "https://schema.org", "@graph": [
+  { "@type": "Organization", "@id": `${absoluteUrl("/")}#organization`, name: "My Corner", alternateName: "MyCorner", url: absoluteUrl("/"), logo: absoluteUrl("/icon-512.png") },
+  { "@type": "WebSite", "@id": `${absoluteUrl("/")}#website`, name: "My Corner", url: absoluteUrl("/"), inLanguage: "en-NG", publisher: { "@id": `${absoluteUrl("/")}#organization` } },
+] };
 
 const ptpl = (id: Template) => TEMPLATES.find((t) => t.id === id)!;
 const btpl = (id: BizTemplate) => BIZ_TEMPLATES.find((t) => t.id === id)!;
@@ -61,6 +69,7 @@ export default function Home() {
   const bz = "mt-4 space-y-2 text-sm";
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(HOME_LD) }} />
       <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-3 gap-y-3 px-5 py-5">
         <Logo />
         <nav className="hidden gap-8 text-sm text-mist md:flex" aria-label="Main"><a href="#examples" className="hover:text-ink">Examples</a><a href="#how-it-works" className="hover:text-ink">How it works</a><a href="#features" className="hover:text-ink">Features</a><a href="#reviews" className="hover:text-ink">Reviews</a><Link href="/pricing" className="hover:text-ink">Pricing</Link></nav>
@@ -173,6 +182,12 @@ export default function Home() {
 
         <ReviewsSection />
 
+        {/* Who it is for: plain crawlable links to the audience pages. */}
+        <section className="mx-auto max-w-6xl px-5 pb-16 sm:pb-20" aria-labelledby="for-h">
+          <h2 id="for-h" className="display text-3xl sm:text-4xl">Made for businesses and creatives</h2>
+          <ul className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{LANDING_PAGES.map((x) => <li key={x.slug}><Link href={landingPath(x.slug)} className="glass-solid block p-5 hover:bg-white"><span className="font-medium">{x.short}</span><span className="mt-1 block text-sm text-mist">{x.h1}</span></Link></li>)}</ul>
+        </section>
+
         {/* Final call to action */}
         <section className="mx-auto max-w-6xl px-5 pb-20" aria-labelledby="cta-h">
           <div className="glass relative overflow-hidden px-6 py-12 text-center sm:px-12 sm:py-16">
@@ -183,7 +198,7 @@ export default function Home() {
         </section>
       </main>
 
-      <footer className="border-t border-white/70 py-8 dark:border-white/10"><div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 text-sm text-mist"><Logo /><nav className="flex flex-wrap gap-x-5 gap-y-2" aria-label="Footer"><Link href="/pricing" className="hover:text-ink">Pricing</Link><Link href="/login" className="hover:text-ink">Sign in</Link><Link href="/signup" className="hover:text-ink">Create an account</Link></nav><span>© {new Date().getFullYear()} My Corner</span></div></footer>
+      <footer className="border-t border-white/70 py-8 dark:border-white/10"><div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 text-sm text-mist"><Logo /><nav className="flex flex-wrap gap-x-5 gap-y-2" aria-label="Footer">{LANDING_PAGES.map((x) => <Link key={x.slug} href={landingPath(x.slug)} className="hover:text-ink">{x.short}</Link>)}<Link href="/pricing" className="hover:text-ink">Pricing</Link><Link href="/login" className="hover:text-ink">Sign in</Link><Link href="/signup" className="hover:text-ink">Create an account</Link></nav><span>© {new Date().getFullYear()} My Corner</span></div></footer>
     </>
   );
 }

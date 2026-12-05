@@ -3,6 +3,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { CATEGORIES, KIND_LABEL, USERNAME_RE, type Kind } from "@/lib/profile";
+import { track } from "@/lib/analytics";
 
 /** Adds the second experience to the existing account. No new sign-up: the account, its first page and its plan are untouched. */
 export default function ActivateExperience({ kind, firstUsername }: { kind: Kind; firstUsername: string }) {
@@ -16,6 +17,7 @@ export default function ActivateExperience({ kind, firstUsername }: { kind: Kind
     const { error } = await createClient().rpc("activate_experience", { p_kind: kind, p_username: u, p_category: category.trim() });
     setBusy(false);
     if (error) return setErr(error.message.replace(/^EXPERIENCE: /, ""));
+    track("select_business_or_portfolio", { account_type: kind, selection_context: "add_experience" }); // the second page type was activated
     router.push(`/hq/${kind}`); router.refresh();
   }
   const word = kind === "business" ? "business" : "portfolio";

@@ -5,9 +5,15 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import PreviewModal from "./PreviewModal";
 import { TEMPLATES, type Template } from "@/lib/portfolio";
+import { track } from "@/lib/analytics";
 export function PublishToggle({ userId, published, table = "portfolio_profiles", label = "portfolio" }: { userId: string; published: boolean; table?: string; label?: string }) {
   const router = useRouter(); const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
-  async function toggle() { setBusy(true); const { error } = await createClient().from(table).update({ published: !published }).eq("user_id", userId); setBusy(false); error ? setErr(error.message) : router.refresh(); }
+  async function toggle() {
+    setBusy(true); const { data, error } = await createClient().from(table).update({ published: !published }).eq("user_id", userId).select("user_id"); setBusy(false);
+    if (error) return setErr(error.message);
+    if (!published && data?.length) track("page_published", { account_type: table === "business_profiles" ? "business" : "portfolio" }); // only when a row really changed to published
+    router.refresh();
+  }
   return (<div><button className={published ? "btn-ghost" : "btn"} onClick={toggle} disabled={busy}>{busy ? "Updating" : published ? "Unpublish" : `Publish ${label}`}</button>{err && <p role="alert" className="mt-2 text-sm text-red-800">{err}</p>}</div>);
 }
 

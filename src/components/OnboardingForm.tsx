@@ -3,6 +3,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { CATEGORIES, USERNAME_RE } from "@/lib/profile";
+import { track } from "@/lib/analytics";
 
 type T = "portfolio" | "business";
 export default function OnboardingForm({ defaultName = "" }: { defaultName?: string }) {
@@ -35,6 +36,7 @@ export default function OnboardingForm({ defaultName = "" }: { defaultName?: str
       if (error.code === "23514") return setError("That username is reserved or a value is invalid. Try a different username.");
       return setError(error.message);
     }
+    track("select_business_or_portfolio", { account_type: type, selection_context: "onboarding" }); // the profile row was saved
     router.push("/hq"); router.refresh();
   }
 

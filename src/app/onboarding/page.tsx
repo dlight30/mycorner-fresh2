@@ -3,6 +3,9 @@ import ThemeToggle from "@/components/ThemeToggle";
 import Logo from "@/components/Logo";
 import OnboardingForm from "@/components/OnboardingForm";
 import { createClient } from "@/lib/supabase/server";
+import type { Metadata } from "next";
+import { NOINDEX } from "@/lib/seo";
+export const metadata: Metadata = { title: "Set up your corner", robots: NOINDEX };
 export const dynamic = "force-dynamic";
 export default async function Page() {
   const supabase = createClient();

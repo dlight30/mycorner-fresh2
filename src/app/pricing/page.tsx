@@ -5,10 +5,10 @@ import PlanGrid from "@/components/PlanGrid";
 import PromoSection from "@/components/PromoSection";
 import { getPlans, getPromos } from "@/lib/plans-server";
 import { createClient } from "@/lib/supabase/server";
+import { pageMeta } from "@/lib/seo";
 export const dynamic = "force-dynamic";
-const PRICING = { title: "Pricing · My Corner", description: "Simple pricing in Naira for portfolios and businesses." };
-/* Relative paths resolve against metadataBase (NEXT_PUBLIC_SITE_URL), so these are https://mycorner.sbs/pricing. */
-export const metadata = { ...PRICING, alternates: { canonical: "/pricing" }, openGraph: { ...PRICING, url: "/pricing", siteName: "My Corner", type: "website" as const }, twitter: { card: "summary" as const, ...PRICING } };
+/* Canonical, Open Graph and Twitter tags come from pageMeta; the relative path resolves against metadataBase (NEXT_PUBLIC_SITE_URL), so this is https://mycorner.sbs/pricing. */
+export const metadata = pageMeta({ title: "Pricing in Naira | My Corner", path: "/pricing", description: "Simple pricing in Naira for portfolios and businesses. Start free and upgrade when you need more. Pay monthly or yearly." });
 export default async function Page() {
   const sb = createClient(); const [{ data: { user } }, plans, promos] = await Promise.all([sb.auth.getUser(), getPlans(sb), getPromos(sb)]);
   return (

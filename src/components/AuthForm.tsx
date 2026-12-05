@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { track } from "@/lib/analytics";
 import Logo from "./Logo";
 
 export default function AuthForm({ mode, next = null, notice: initialNotice = "" }: { mode: "login" | "signup"; next?: string | null; notice?: string }) {
@@ -47,6 +48,7 @@ export default function AuthForm({ mode, next = null, notice: initialNotice = ""
       setBusy(false);
       if (error) return setError(error.message);
       if (data.user && data.user.identities?.length === 0) return setError("An account with this email already exists. Sign in instead.");
+      track("sign_up", { method: "email" }); // the account now exists (it may still need its email confirmed)
       if (data.session) { router.push("/onboarding"); router.refresh(); }
       else { setPending(true); setNotice(`We sent a confirmation link to ${email}. Open it to verify your email and you will continue straight to setting up your page. Check your spam folder if it does not arrive.`); }
     } else {
@@ -56,6 +58,7 @@ export default function AuthForm({ mode, next = null, notice: initialNotice = ""
         if (error.code === "email_not_confirmed" || /not confirmed/i.test(error.message)) { setPending(true); return setError("Your email is not confirmed yet. Open the link we sent you, or send a new one below."); }
         return setError(error.message === "Invalid login credentials" ? "Email or password is incorrect." : error.message);
       }
+      track("login", { method: "email" });
       router.push(next ?? "/hq"); router.refresh(); // /hq sends anyone without a profile on to onboarding
     }
   }
