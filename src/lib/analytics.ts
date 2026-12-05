@@ -9,7 +9,7 @@
  *  - Parameters are non-personal: account type, plan, interval, currency, value, transaction id. Never an email, name, phone number, username,
  *    free text the person typed, password or payment detail.
  */
-export const GTM_ID = "GTM-PFJFD34";
+export const GTM_ID = "GTM-KV9PSQQG";
 
 type Primitive = string | number | boolean;
 export type EventParams = Record<string, Primitive | null | undefined | (() => void) | Record<string, unknown>>;
