@@ -12,6 +12,7 @@ import { getPortfolio, renderableTemplate } from "@/lib/portfolio-server";
 import { createClient } from "@/lib/supabase/server";
 import { pageCanonical } from "@/lib/site-url";
 import { jsonLd } from "@/lib/seo";
+import ProductLinks from "@/components/ProductLinks";
 const feat = async (uid: string, k: string, p_kind: "portfolio" | "business") => !!(await createClient().rpc("public_feature", { uid, k, p_kind })).data;
 export const dynamic = "force-dynamic";
 type SP = { preview_template?: string; preview_style?: string; preview_accent?: string; preview_font?: string; preview_radius?: string; sample?: string };
@@ -74,7 +75,7 @@ export default async function Page({ params, searchParams }: P) {
     }
     const [tpl, noBrand] = await Promise.all([renderableBizTemplate(b.biz.user_id, b.biz.template), feat(b.biz.user_id, "remove_branding", "business")]);
     const ld = !b.preview ? await orgLd(b.biz, params.username) : null;
-    return <>{ld && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(ld) }} />}<PublicBusiness {...b} biz={{ ...b.biz, template: tpl, brand: cleanBrand(b.biz.brand) }} branding={!noBrand} /></>;
+    return <>{ld && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(ld) }} />}<PublicBusiness {...b} biz={{ ...b.biz, template: tpl, brand: cleanBrand(b.biz.brand) }} branding={!noBrand} />{!b.preview && <ProductLinks username={params.username.toLowerCase()} name={b.biz.name} items={b.items} />}</>;
   }
   notFound();
 }

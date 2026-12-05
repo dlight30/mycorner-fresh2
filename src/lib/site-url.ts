@@ -1,8 +1,8 @@
 /**
  * The one place My Corner's own address is read, validated and turned into URLs.
  *
- * NEXT_PUBLIC_SITE_URL is the canonical origin, for example https://mycorner.sbs (no path, no trailing words, no markdown).
- *  - Not set (or empty): safe defaults, logged once in production so the gap is visible: https://mycorner.sbs in production, http://localhost:3000 in development.
+ * NEXT_PUBLIC_SITE_URL is the canonical origin, for example https://www.mycorner.sbs (no path, no trailing words, no markdown).
+ *  - Not set (or empty): safe defaults, logged once in production so the gap is visible: https://www.mycorner.sbs in production, http://localhost:3000 in development.
  *  - Set but malformed: this THROWS a SiteUrlError that names the variable, shows the bad value and says what to write. It is never silently repaired, and `new URL()` is never
  *    handed an unchecked string, so the vague "TypeError: Invalid URL" cannot come from configuration any more. Because the root layout reads it, a bad value fails the build.
  *

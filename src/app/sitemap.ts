@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 import { createClient } from "@supabase/supabase-js";
 import { absoluteUrl } from "@/lib/site-url";
 import { LANDING_PAGES, landingPath } from "@/lib/landing-pages";
-/** Served at /sitemap.xml: the main pages, the marketing landing pages, plus every published portfolio and business page, all on the canonical https://mycorner.sbs origin.
+/** Served at /sitemap.xml: the main pages, the marketing landing pages, plus every published portfolio and business page, all on the canonical https://www.mycorner.sbs origin.
  *  Published pages are read from the same public views the live pages use (anonymous access, nothing private). If that lookup fails the main pages are still listed and the failure is logged. */
 export const revalidate = 3600;
 const LIMIT = 5000;
