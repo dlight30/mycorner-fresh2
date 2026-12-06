@@ -163,8 +163,8 @@ export const flwResolveAccount = (accountNumber: string, bankCode: string) => ca
  * Creates a seller's settlement subaccount (POST /v3/subaccounts). The default split is a FLAT 0 for My Corner, so no hidden default cut is ever taken:
  * My Corner's commission is sent per order as an explicit flat transaction_charge. The subaccount id to use at checkout is data.subaccount_id (RS_…).
  */
-export const flwCreateSubaccount = (b: { bankCode: string; accountNumber: string; businessName: string; businessMobile: string }) =>
-  call("/subaccounts", { method: "POST", body: JSON.stringify({ account_bank: b.bankCode, account_number: b.accountNumber, business_name: b.businessName, business_mobile: b.businessMobile, country: "NG", split_type: "flat", split_value: 0 }) });
+export const flwCreateSubaccount = (b: { bankCode: string; accountNumber: string; businessName: string; businessMobile: string; businessEmail: string }) =>
+  call("/subaccounts", { method: "POST", body: JSON.stringify({ account_bank: b.bankCode, account_number: b.accountNumber, business_name: b.businessName, business_mobile: b.businessMobile, business_email: b.businessEmail, country: "NG", split_type: "flat", split_value: 0 }) });
 
 /**
  * Finds an existing collection subaccount for a bank account (GET /v3/subaccounts?account_bank=&account_number=).

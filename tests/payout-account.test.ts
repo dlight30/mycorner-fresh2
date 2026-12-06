@@ -14,7 +14,7 @@ let pass = 0; const t = async (name: string, fn: () => void | Promise<void>) => 
 // ---- minimal stand-ins for modules the route imports ----
 const fakeNext = { NextResponse: { json: (body: unknown, init?: { status?: number }) => new Response(JSON.stringify(body), { status: init?.status ?? 200, headers: { "content-type": "application/json" } }) } };
 type Row = Record<string, any>;
-let tables: Record<string, Row[]>; let dbError: Record<string, { code: string; message: string }>; let user: { id: string } | null; let entitled = true;
+let tables: Record<string, Row[]>; let dbError: Record<string, { code: string; message: string }>; let user: { id: string; email?: string } | null; let entitled = true;
 const fk: Record<string, string> = { business_payout_accounts: "user_id", business_delivery_settings: "user_id" };
 const uniques: Record<string, string[]> = { business_payout_accounts: ["user_id", "flutterwave_subaccount_id"], business_delivery_settings: ["user_id"] };
 function table(name: string) {
@@ -72,13 +72,16 @@ const NUM = "0690000031"; const RS = "RS_ABC123DEF456";
 const happy = (c: Call) => {
   if (c.url.endsWith("/banks/NG")) return { json: BANKS };
   if (c.url.endsWith("/accounts/resolve")) return { json: { status: "success", data: { account_number: NUM, account_name: "ADA OBI" } } };
+  if (c.url.endsWith("/subaccounts") && c.method === "POST" && !c.body?.business_email) return { status: 400, json: { status: "error", message: "business_email is required", data: null } };
   if (c.url.endsWith("/subaccounts") && c.method === "POST") return { json: { status: "success", message: "Subaccount created", data: { id: 77, subaccount_id: RS, bank_name: "ACCESS BANK NIGERIA" } } };
   return { status: 404, json: { status: "error", message: "unexpected " + c.method + " " + c.url } };
 };
 let n = 0;
-const fresh = (over: { phone?: string | null; id?: string } = {}) => {
+const BIZ_EMAIL = "hello@adabakes.example", ACCT_EMAIL = "ada.owner@example.com";
+const fresh = (over: { phone?: string | null; id?: string; bizEmail?: string | null; acctEmail?: string | null } = {}) => {
   calls = []; script = happy; logs.length = 0; tables = {}; dbError = {}; entitled = true;
-  user = { id: over.id ?? `u${++n}` }; bizRow = { name: "Ada Bakes", currency: "NGN", whatsapp: over.phone === undefined ? "+234 801 234 5678" : over.phone };
+  user = { id: over.id ?? `u${++n}`, email: over.acctEmail === undefined ? ACCT_EMAIL : (over.acctEmail ?? undefined) };
+  bizRow = { name: "Ada Bakes", currency: "NGN", whatsapp: over.phone === undefined ? "+234 801 234 5678" : over.phone, contact_email: over.bizEmail === undefined ? BIZ_EMAIL : over.bizEmail };
 };
 const req = (body: unknown) => new Request("https://mycorner.sbs/api/business/payout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const save = (over: Record<string, unknown> = {}) => ({ action: "save", bank_code: "044", account_number: NUM, confirm_name: "ADA OBI", ...over });
@@ -106,7 +109,7 @@ const allLogs = () => logs.join("\n");
     fresh({ id: "owner" }); const r = await post(save());
     assert.equal(r.status, 200); assert.deepEqual(r.json, { ok: true, account: { bank_name: "Access Bank", account_name: "ADA OBI", account_last4: "0031" } });
     const c = subCalls(); assert.equal(c.length, 1); assert.equal(c[0].auth, "Bearer " + process.env.FLW_SECRET_KEY);
-    assert.deepEqual(c[0].body, { account_bank: "044", account_number: NUM, business_name: "Ada Bakes", business_mobile: "08012345678", country: "NG", split_type: "flat", split_value: 0 });
+    assert.deepEqual(c[0].body, { account_bank: "044", account_number: NUM, business_name: "Ada Bakes", business_mobile: "08012345678", business_email: BIZ_EMAIL, country: "NG", split_type: "flat", split_value: 0 });
     assert.equal(tables.business_payout_accounts.length, 1); assert.equal(tables.business_payout_accounts[0].flutterwave_subaccount_id, RS);
     assert.equal(tables.business_delivery_settings[0].flutterwave_subaccount_id, RS);
     assert.equal(JSON.stringify(tables).includes(NUM), false, "the full account number must never be stored");
@@ -125,6 +128,13 @@ const allLogs = () => logs.join("\n");
     assert.match(allLogs(), /payout_failed/); assert.match(allLogs(), /"stage":"resolve_account"/); assert.match(allLogs(), /"http":400/); assert.match(allLogs(), /Could not resolve account name/);
   });
 
+  await t("account-check failures are classified too: 401 -> 503, Flutterwave 500 -> 502, network -> 504 (never reported as 'invalid account')", async () => {
+    for (const [mk, status, kind] of [[() => ({ status: 401, json: { status: "error", message: "Invalid authorization key" } }), 503, "auth_or_permission"], [() => ({ status: 500, json: { status: "error", message: "oops" } }), 502, "flutterwave_server_error"], [() => ({ throws: true } as any), 504, "network"]] as const) {
+      fresh(); script = (c) => c.url.endsWith("/accounts/resolve") ? (mk as any)() : happy(c);
+      const r = await post(save()); assert.equal(r.status, status); assert.match(allLogs(), new RegExp(`"kind":"${kind}"`)); assert.match(allLogs(), /"stage":"resolve_account"/);
+    }
+  });
+
   await t("UNSUPPORTED bank (code not in Flutterwave's list): 400, Flutterwave is never asked to resolve or create", async () => {
     fresh(); const r = await post(save({ bank_code: "999" })); assert.equal(r.status, 400); assert.match(r.json.error, /Choose a bank/);
     assert.equal(calls.filter((c) => !c.url.endsWith("/banks/NG")).length, 0);
@@ -138,24 +148,54 @@ const allLogs = () => logs.join("\n");
     fresh({ phone: null }); const r = await post(save()); assert.equal(r.status, 422); assert.match(r.json.error, /WhatsApp or phone/); assert.equal(subCalls().length, 0);
   });
 
-  await t("FLUTTERWAVE REJECTS the create (400): safe generic 502, and the log carries stage, http, Flutterwave message - with digits masked and no secrets", async () => {
-    fresh(); script = (c) => c.url.endsWith("/subaccounts") ? { status: 400, json: { status: "error", message: `Invalid business_mobile for account ${NUM}`, data: null } } : happy(c);
-    const r = await post(save()); assert.equal(r.status, 502); assert.equal(r.json.error, "Flutterwave could not save that payout account. Please try again.");
-    const l = allLogs(); assert.match(l, /"stage":"create_subaccount"/); assert.match(l, /"http":400/); assert.match(l, /Invalid business_mobile/);
+  await t("EMAIL: taken from business_profiles.contact_email when available (account email is NOT used), and sent as business_email", async () => {
+    fresh(); const r = await post(save()); assert.equal(r.status, 200);
+    assert.equal(subCalls()[0].body.business_email, BIZ_EMAIL); assert.notEqual(subCalls()[0].body.business_email, ACCT_EMAIL);
+  });
+
+  await t("EMAIL: falls back to the signed-in account's email when the business email is missing or invalid", async () => {
+    for (const bizEmail of [null, "", "   ", "not-an-email"]) {
+      fresh({ bizEmail }); const r = await post(save()); assert.equal(r.status, 200, `bizEmail=${JSON.stringify(bizEmail)}`);
+      assert.equal(subCalls().length, 1); assert.equal(subCalls()[0].body.business_email, ACCT_EMAIL);
+    }
+  });
+
+  await t("EMAIL: no usable email anywhere -> 422 asking for a valid business email; Flutterwave is never asked to create anything; nothing saved or invented", async () => {
+    for (const [bizEmail, acctEmail] of [[null, null], ["bad", ""], ["", "also bad"]] as const) {
+      fresh({ bizEmail, acctEmail }); const r = await post(save()); assert.equal(r.status, 422); assert.match(r.json.error, /valid contact email/);
+      assert.equal(subCalls().length, 0); assert.equal(tables.business_payout_accounts, undefined);
+    }
+  });
+
+  await t("EMAIL: regression for the production error - when Flutterwave answers 400 'business_email is required' it is a classified validation failure (422), logged with stage/kind/http/message", async () => {
+    fresh(); script = (c) => c.url.endsWith("/subaccounts") && c.method === "POST" ? { status: 400, json: { status: "error", message: "business_email is required", data: null } } : happy(c);
+    const r = await post(save()); assert.equal(r.status, 422);
+    const l = allLogs(); assert.match(l, /"stage":"create_subaccount"/); assert.match(l, /"kind":"validation"/); assert.match(l, /"http":400/); assert.match(l, /"flwStatus":"error"/); assert.match(l, /business_email is required/); assert.match(l, /"emailSource":"business_profile"/);
+  });
+
+  await t("FLUTTERWAVE REJECTS the create (400): 422 validation (not 502), safe message, and the log carries stage, http, Flutterwave message - with digits masked and no secrets", async () => {
+    fresh(); script = (c) => c.url.endsWith("/subaccounts") ? { status: 400, json: { status: "error", message: `Invalid business_mobile for account ${NUM} / ${BIZ_EMAIL}`, data: null } } : happy(c);
+    const r = await post(save()); assert.equal(r.status, 422); assert.match(r.json.error, /rejected the payout details/);
+    const l = allLogs(); assert.match(l, /"stage":"create_subaccount"/); assert.match(l, /"kind":"validation"/); assert.match(l, /"http":400/); assert.match(l, /Invalid business_mobile/);
+    assert.equal(l.includes(BIZ_EMAIL), false, "email in log"); assert.equal(l.includes(ACCT_EMAIL), false, "email in log");
     assert.equal(l.includes(NUM), false, "full account number in log"); assert.equal(l.includes("SECRETSECRET"), false, "secret key in log"); assert.equal(l.includes("08012345678"), false, "phone in log");
     assert.equal(tables.business_payout_accounts, undefined, "nothing saved when Flutterwave failed");
   });
 
-  await t("FLUTTERWAVE 401 (bad/rotated key or no permission): support message, logged with http 401", async () => {
+  await t("FLUTTERWAVE 401/403 (bad/rotated key or no permission): 503 support message, logged as auth_or_permission", async () => {
     fresh(); script = (c) => c.url.endsWith("/subaccounts") ? { status: 401, json: { status: "error", message: "Invalid authorization key" } } : happy(c);
-    const r = await post(save()); assert.equal(r.status, 502); assert.match(r.json.error, /contact My Corner support/); assert.match(allLogs(), /"http":401/); assert.match(allLogs(), /Invalid authorization key/);
+    const r = await post(save()); assert.equal(r.status, 503); assert.match(r.json.error, /contact My Corner support/); assert.match(allLogs(), /"kind":"auth_or_permission"/); assert.match(allLogs(), /"http":401/); assert.match(allLogs(), /Invalid authorization key/);
+    fresh(); script = (c) => c.url.endsWith("/subaccounts") ? { status: 403, json: { status: "error", message: "Forbidden" } } : happy(c);
+    assert.equal((await post(save())).status, 503); assert.match(allLogs(), /"http":403/);
   });
 
-  await t("FLUTTERWAVE DOWN (500) and NETWORK failure: 503 'try again in a few minutes', logged", async () => {
+  await t("FLUTTERWAVE 500 -> 502, rate limit -> 503, NETWORK failure -> 504 (each logged with its kind)", async () => {
     fresh(); script = (c) => c.url.endsWith("/subaccounts") ? { status: 500, json: { status: "error", message: "Internal error" } } : happy(c);
-    let r = await post(save()); assert.equal(r.status, 503); assert.match(r.json.error, /try again in a few minutes/); assert.match(allLogs(), /"http":500/);
+    let r = await post(save()); assert.equal(r.status, 502); assert.match(r.json.error, /having trouble/); assert.match(allLogs(), /"kind":"flutterwave_server_error"/); assert.match(allLogs(), /"http":500/);
+    fresh(); script = (c) => c.url.endsWith("/subaccounts") ? { status: 429, json: { status: "error", message: "Too many requests" } } : happy(c);
+    r = await post(save()); assert.equal(r.status, 503); assert.match(allLogs(), /"kind":"rate_limited"/);
     fresh(); script = (c) => c.url.endsWith("/subaccounts") ? { throws: true } : happy(c);
-    r = await post(save()); assert.equal(r.status, 503); assert.match(allLogs(), /"http":0/); assert.match(allLogs(), /"netError":"TypeError: fetch failed"/);
+    r = await post(save()); assert.equal(r.status, 504); assert.match(r.json.error, /could not reach Flutterwave/); assert.match(allLogs(), /"kind":"network"/); assert.match(allLogs(), /"http":0/); assert.match(allLogs(), /"netError":"TypeError: fetch failed"/);
   });
 
   await t("Flutterwave says success but the response has no usable RS_ id: not saved, logged as a response problem", async () => {
@@ -174,9 +214,9 @@ const allLogs = () => logs.join("\n");
     assert.equal(tables.business_payout_accounts[0].flutterwave_subaccount_id, RS);
   });
 
-  await t("DUPLICATE but the existing subaccount cannot be found: safe 502, logged as find_existing_subaccount", async () => {
+  await t("DUPLICATE but the existing subaccount cannot be found: safe 409, logged as find_existing_subaccount", async () => {
     fresh(); script = (c) => c.url.endsWith("/subaccounts") && c.method === "POST" ? { status: 400, json: { status: "error", message: "A subaccount with the account number and bank already exists" } } : c.url.includes("/subaccounts?") ? { json: { status: "success", data: [] } } : happy(c);
-    const r = await post(save()); assert.equal(r.status, 502); assert.match(allLogs(), /"stage":"find_existing_subaccount"/); assert.equal(tables.business_payout_accounts, undefined);
+    const r = await post(save()); assert.equal(r.status, 409); assert.match(r.json.error, /already registered with Flutterwave/); assert.match(allLogs(), /"stage":"find_existing_subaccount"/); assert.equal(tables.business_payout_accounts, undefined);
   });
 
   await t("DUPLICATE PAYOUT ACCOUNT across businesses: the same bank account already linked to another owner is refused (409) and nothing is overwritten", async () => {
