@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { CartProvider, useCart } from "./CartUI";
 import { money, type OrderSettings } from "@/lib/business";
-import { METHOD_LABEL, lineDetail } from "@/lib/orders";
+import { METHOD_LABEL, cleanCustomer, customerProblem, lineDetail } from "@/lib/orders";
 
 type Quote = { lines: { name: string; qty: number; unit_price: number; line_total: number; variants: { group: string; label: string; delta: number }[]; addons: { name: string; price: number }[] }[]; subtotal: number; delivery_fee: number; total: number };
 function Inner({ settings, online }: { settings: OrderSettings; online: boolean }) {
@@ -15,7 +15,7 @@ function Inner({ settings, online }: { settings: OrderSettings; online: boolean 
   const [c, setC] = useState({ name: "", phone: "", email: "", address: "", instructions: "" });
   const isOnline = method === "flutterwave";
   const [quote, setQuote] = useState<Quote | null>(null); const [qErr, setQErr] = useState(""); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
-  const payload = () => ({ username: cart.username, customer: c, fulfilment: ful, method, lines: cart.lines.map((l) => ({ item_id: l.itemId, qty: l.qty, variant_ids: l.variants.map((v) => v.id), addon_ids: l.addons.map((a) => a.id) })) });
+  const payload = () => ({ username: cart.username, customer: cleanCustomer(c), fulfilment: ful, method, lines: cart.lines.map((l) => ({ item_id: l.itemId, qty: l.qty, variant_ids: l.variants.map((v) => v.id), addon_ids: l.addons.map((a) => a.id) })) });
   useEffect(() => {
     if (!cart.ready || !cart.lines.length) return; let live = true; setQErr("");
     fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload(), quote: true, customer: {} }) })
@@ -25,8 +25,7 @@ function Inner({ settings, online }: { settings: OrderSettings; online: boolean 
   }, [cart.ready, cart.lines, ful]);
   async function submit(e: React.FormEvent) {
     e.preventDefault(); if (busy) return; setErr("");
-    if (c.name.trim().length < 2) return setErr("Enter your full name."); if (c.phone.replace(/\D/g, "").length < 7) return setErr("Enter a valid phone number.");
-    if (ful === "delivery" && c.address.trim().length < 5) return setErr("Enter your delivery address."); if (isOnline && !/^\S+@\S+\.\S+$/.test(c.email)) return setErr("Enter your email address to pay online.");
+    const problem = customerProblem(c, { delivery: ful === "delivery", online: isOnline }); if (problem) return setErr(problem);
     setBusy(true);
     const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload(), key: key.current }) }).catch(() => null);
     const j = await r?.json().catch(() => ({}));

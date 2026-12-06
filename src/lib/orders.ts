@@ -17,3 +17,17 @@ export function orderWaText(o: OrderJson) {
   const items = o.items.map((l) => `- ${l.qty} x ${l.name}${lineDetail(l) ? ` (${lineDetail(l)})` : ""} = ${money(l.line_total, o.currency)}`).join("\n");
   return `Hello ${o.business.name}, I have placed an order.\nOrder: ${o.ref}\nName: ${o.customer_name}\n\n${items}\n\n${o.fulfilment === "delivery" ? "Delivery" : "Collection"}\nTotal: ${money(o.total, o.currency)}`;
 }
+
+/** What the customer typed at checkout. */
+export type CheckoutCustomer = { name: string; phone: string; email: string; address: string; instructions: string };
+/** Leading and trailing spaces never count (the database trims the same way). Inner spaces are kept, so "Ada  Obi" and multi-word names are fine. */
+export const cleanCustomer = (c: CheckoutCustomer): CheckoutCustomer => ({ name: c.name.trim(), phone: c.phone.trim(), email: c.email.trim(), address: c.address.trim(), instructions: c.instructions.trim() });
+/** The first thing wrong with the customer's details, or "" when they can be submitted. Same rules the database enforces when the order is placed. */
+export function customerProblem(raw: CheckoutCustomer, o: { delivery: boolean; online: boolean }): string {
+  const c = cleanCustomer(raw);
+  if (c.name.length < 2) return "Enter your full name.";
+  if (c.phone.replace(/\D/g, "").length < 7) return "Enter a valid phone number.";
+  if (o.delivery && c.address.length < 5) return "Enter your delivery address.";
+  if (o.online && !/^\S+@\S+\.\S+$/.test(c.email)) return "Enter your email address to pay online.";
+  return "";
+}
