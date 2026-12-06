@@ -38,7 +38,25 @@ function table(name: string) {
   }
   return b;
 }
-const fakeAdmin = { adminClient: () => ({ from: table }) };
+// Mirrors public.save_flw_payout_account (migration 022): one transaction, the live rules (RS_ id format, payout_has_a_subaccount check, unique subaccount id),
+// and a full rollback when any statement fails.
+async function rpc(fn: string, a: Row) {
+  if (fn !== "save_flw_payout_account") return { data: null, error: { code: "PGRST202", message: `Could not find the function public.${fn}` } };
+  if (dbError.__rpc__) return { data: null, error: dbError.__rpc__ };
+  const snap = JSON.stringify(tables); const fail = (error: { code: string; message: string }) => { tables = JSON.parse(snap); return { data: null, error }; };
+  if (!/^RS_[A-Za-z0-9]+$/.test(String(a.p_subaccount ?? ""))) return fail({ code: "22023", message: "p_subaccount must be a Flutterwave subaccount id" });
+  if (dbError.business_payout_accounts) return fail(dbError.business_payout_accounts);
+  const pay = (tables.business_payout_accounts ??= []); const i = pay.findIndex((r) => r.user_id === a.p_user);
+  const row: Row = { ...(i >= 0 ? pay[i] : {}), user_id: a.p_user, bank_code: a.p_bank_code, bank_name: a.p_bank_name, account_name: a.p_account_name, account_last4: a.p_last4, flutterwave_subaccount_id: a.p_subaccount };
+  if (row.flutterwave_subaccount_id == null && row.subaccount_code == null) return fail({ code: "23514", message: 'new row for relation "business_payout_accounts" violates check constraint "payout_has_a_subaccount"' });
+  if (pay.some((r, j) => j !== i && r.flutterwave_subaccount_id === row.flutterwave_subaccount_id)) return fail({ code: "23505", message: "duplicate key value violates unique constraint" });
+  if (i >= 0) pay[i] = row; else pay.push(row);
+  if (dbError.business_delivery_settings) return fail(dbError.business_delivery_settings);
+  const del = (tables.business_delivery_settings ??= []); const k = del.findIndex((r) => r.user_id === a.p_user);
+  if (k >= 0) del[k].flutterwave_subaccount_id = a.p_subaccount; else del.push({ user_id: a.p_user, flutterwave_subaccount_id: a.p_subaccount });
+  return { data: null, error: null };
+}
+const fakeAdmin = { adminClient: () => ({ from: table, rpc }) };
 const fakeServer = { createClient: () => ({
   auth: { getUser: async () => ({ data: { user } }) },
   from: (n: string) => n === "business_payout_accounts" ? table(n) : n === "profiles" ? { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { account_type: "business", second_username: null } }) }) }) } : { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: bizRow }) }) }) },
@@ -247,6 +265,90 @@ const allLogs = () => logs.join("\n");
   await t("auth/plan guards unchanged: signed-out 401, plan without online payments 403", async () => {
     fresh(); user = null; assert.equal((await post(save())).status, 401);
     fresh(); entitled = false; assert.equal((await post(save())).status, 403);
+  });
+
+  // A Flutterwave that remembers: one subaccount per bank account, "already exists" on a second create, GET finds what exists.
+  const world = (existing: Record<string, string> = {}) => {
+    const subs = new Map<string, string>(Object.entries(existing)); let k = 0;
+    script = (c) => {
+      if (c.url.endsWith("/subaccounts") && c.method === "POST") {
+        const key = `${c.body.account_bank}:${c.body.account_number}`;
+        if (subs.has(key)) return { status: 400, json: { status: "error", message: "A subaccount with the account number and bank already exists", data: null } };
+        const id = `RS_WORLD${++k}`; subs.set(key, id); return { json: { status: "success", message: "Subaccount created", data: { id: 100 + k, subaccount_id: id } } };
+      }
+      if (c.url.includes("/subaccounts?")) {
+        const u = new URL(c.url); const bank = u.searchParams.get("account_bank"), num = u.searchParams.get("account_number"); const id = subs.get(`${bank}:${num}`);
+        return { json: { status: "success", data: id ? [{ account_number: num, account_bank: bank, subaccount_id: id }] : [] } };
+      }
+      return happy(c);
+    };
+    return subs;
+  };
+  const OTHER = { bank_code: "058", account_number: "0123456789" };
+  const live = (tbl: string, uid: string): Row => (tables[tbl] ?? []).find((r) => r.user_id === uid) as Row;
+
+  await t("COLUMN MAPPING: the stored id is Flutterwave's data.subaccount_id (RS_...), never the numeric data.id, in flutterwave_subaccount_id on BOTH tables, and the row satisfies payout_has_a_subaccount", async () => {
+    fresh({ id: "map" }); const r = await post(save()); assert.equal(r.status, 200);
+    const p = live("business_payout_accounts", "map"), d = live("business_delivery_settings", "map");
+    assert.equal(p.flutterwave_subaccount_id, RS); assert.notEqual(p.flutterwave_subaccount_id, "77"); assert.match(p.flutterwave_subaccount_id, /^RS_[A-Za-z0-9]+$/);
+    assert.equal(d.flutterwave_subaccount_id, RS); assert.equal("flw_subaccount_id" in p || "flw_subaccount_id" in d, false, "the legacy column name must not be written");
+  });
+
+  await t("RETRY after a failed save: the first attempt creates the subaccount, the database refuses (23514), NOTHING is saved (payout or delivery settings); the retry reuses the same subaccount (no second create) and saves", async () => {
+    fresh({ id: "retry" }); const subs = world();
+    dbError.business_payout_accounts = { code: "23514", message: 'new row for relation "business_payout_accounts" violates check constraint "payout_has_a_subaccount"' };
+    let r = await post(save()); assert.equal(r.status, 500); assert.match(r.json.error, /could not be saved/);
+    assert.equal((tables.business_payout_accounts ?? []).length, 0, "no payout row after a failed save"); assert.equal((tables.business_delivery_settings ?? []).length, 0, "delivery settings must not be saved when the payout account failed");
+    assert.match(allLogs(), /"pgCode":"23514"/); assert.match(allLogs(), /payout_has_a_subaccount/); assert.equal(subCalls().length, 1);
+    delete dbError.business_payout_accounts;
+    r = await post(save()); assert.equal(r.status, 200); assert.equal(subCalls().length, 1, "retry must reuse the subaccount, not create another"); assert.equal(subs.size, 1);
+    assert.equal(live("business_payout_accounts", "retry").flutterwave_subaccount_id, "RS_WORLD1"); assert.equal(live("business_delivery_settings", "retry").flutterwave_subaccount_id, "RS_WORLD1");
+  });
+
+  await t("ATOMIC: if the delivery-settings write fails, the payout account is rolled back too (no half-saved state)", async () => {
+    fresh({ id: "atomic" }); world(); dbError.business_delivery_settings = { code: "40001", message: "could not serialize access" };
+    const r = await post(save()); assert.equal(r.status, 500);
+    assert.equal((tables.business_payout_accounts ?? []).length, 0); assert.equal((tables.business_delivery_settings ?? []).length, 0);
+  });
+
+  await t("EXISTING payout account: an update works (both tables move to the new subaccount), and a FAILED update leaves the old payout account and delivery settings exactly as they were", async () => {
+    fresh({ id: "upd" }); world(); assert.equal((await post(save())).status, 200);
+    assert.equal(live("business_payout_accounts", "upd").flutterwave_subaccount_id, "RS_WORLD1");
+    dbError.business_payout_accounts = { code: "XX000", message: "boom" };
+    let r = await post(save(OTHER)); assert.equal(r.status, 500);
+    let p = live("business_payout_accounts", "upd"); assert.equal(p.flutterwave_subaccount_id, "RS_WORLD1"); assert.equal(p.account_last4, "0031"); assert.equal(p.bank_code, "044");
+    assert.equal(live("business_delivery_settings", "upd").flutterwave_subaccount_id, "RS_WORLD1", "delivery settings still point at the old, working subaccount");
+    delete dbError.business_payout_accounts;
+    r = await post(save(OTHER)); assert.equal(r.status, 200);
+    p = live("business_payout_accounts", "upd"); assert.equal(p.flutterwave_subaccount_id, "RS_WORLD2"); assert.equal(p.account_last4, "6789"); assert.equal(p.bank_code, "058");
+    assert.equal(live("business_delivery_settings", "upd").flutterwave_subaccount_id, "RS_WORLD2");
+    assert.equal(tables.business_payout_accounts.length, 1); assert.equal(tables.business_delivery_settings.length, 1); assert.equal(subCalls().length, 2, "one subaccount per distinct bank account");
+  });
+
+  await t("NO DUPLICATES: saving the same account again, or switching back to an earlier one, never creates another Flutterwave subaccount", async () => {
+    fresh({ id: "dup" }); world(); assert.equal((await post(save())).status, 200); assert.equal((await post(save())).status, 200);
+    assert.equal((await post(save(OTHER))).status, 200); assert.equal((await post(save())).status, 200);
+    assert.equal(subCalls().length, 2); assert.equal(live("business_payout_accounts", "dup").flutterwave_subaccount_id, "RS_WORLD1");
+  });
+
+  await t("EXISTING at Flutterwave (not yet visible to the first lookup): create answers 'already exists', the second lookup finds it, it is reused", async () => {
+    fresh({ id: "late" }); let gets = 0;
+    script = (c) => {
+      if (c.url.endsWith("/subaccounts") && c.method === "POST") return { status: 400, json: { status: "error", message: "A subaccount with the account number and bank already exists" } };
+      if (c.url.includes("/subaccounts?")) return { json: { status: "success", data: ++gets < 2 ? [] : [{ account_number: NUM, account_bank: "044", subaccount_id: RS }] } };
+      return happy(c);
+    };
+    const r = await post(save()); assert.equal(r.status, 200); assert.equal(gets, 2); assert.equal(live("business_payout_accounts", "late").flutterwave_subaccount_id, RS);
+  });
+
+  await t("EXISTING at Flutterwave and found on the FIRST lookup: reused without calling create at all", async () => {
+    fresh({ id: "first" }); world({ [`044:${NUM}`]: "RS_ALREADY1" });
+    const r = await post(save()); assert.equal(r.status, 200); assert.equal(subCalls().length, 0); assert.equal(live("business_payout_accounts", "first").flutterwave_subaccount_id, "RS_ALREADY1");
+  });
+
+  await t("MIGRATION 022 not applied (function missing): 500 safe message, the log says which migration to apply, nothing is saved", async () => {
+    fresh({ id: "nomig" }); world(); dbError.__rpc__ = { code: "PGRST202", message: "Could not find the function public.save_flw_payout_account" };
+    const r = await post(save()); assert.equal(r.status, 500); assert.match(allLogs(), /apply migration 022/); assert.equal((tables.business_payout_accounts ?? []).length, 0); assert.equal((tables.business_delivery_settings ?? []).length, 0);
   });
 
   console.error = origErr; console.info = origInfo;
